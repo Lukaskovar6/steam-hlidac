@@ -1,0 +1,6 @@
+node_modules/
+data.json*
+tajny-klic.txt
+stav/
+web/data/
+.claude/

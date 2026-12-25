@@ -1,0 +1,70 @@
+name: Hlidac
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      zkouska:
+        description: Poslat zkusebni upozorneni na telefon
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: hlidac
+  cancel-in-progress: false
+jobs:
+  kontrola:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: ${{ steps.nasazeni.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - name: Nacist posledni stav
+        run: |
+          mkdir -p stav
+          if git ls-remote --exit-code --heads origin stav >/dev/null; then
+            git fetch --depth=1 origin stav
+            git show FETCH_HEAD:stav.json > stav/stav.json
+          fi
+      - name: Zkontrolovat Steam
+        id: sken
+        env:
+          PUSH_KLIC: ${{ secrets.PUSH_KLIC }}
+          PUSH_ODBER: ${{ secrets.PUSH_ODBER }}
+        run: node ci.mjs ${{ inputs.zkouska && '--test' || '' }}
+      - name: Ulozit stav
+        if: always() && steps.sken.outcome != 'skipped'
+        run: |
+          [ -f stav/stav.json ] || exit 0
+          d=$(mktemp -d) && cp stav/stav.json "$d/" && cd "$d"
+          git init -q -b stav
+          git config user.name hlidac
+          git config user.email hlidac@users.noreply.github.com
+          git add stav.json && git commit -qm "Stav hlidace"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" stav
+      - name: Udrzet planovane kontroly zapnute
+        run: |
+          stari=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          if [ "$stari" -ge 30 ]; then
+            date -u +%F > .github/naposledy.txt
+            git config user.name hlidac
+            git config user.email hlidac@users.noreply.github.com
+            git add .github/naposledy.txt && git commit -qm "Hlidac bezi" && git push -q
+          fi
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: nasazeni
+        uses: actions/deploy-pages@v5
